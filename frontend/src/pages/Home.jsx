@@ -1,4 +1,5 @@
 import { useState, useRef } from "react";
+import { useNavigate } from "react-router-dom";
 import {
   Github, Upload, FolderArchive, ArrowRight,
   GitBranch, Zap, Bot, AlertTriangle, CheckCircle2,
@@ -229,7 +230,8 @@ function DashboardPreview() {
 }
 
 // ── Main ──────────────────────────────────────────────────────
-export default function Home({ onNavigate }) {
+export default function Home() {
+  const navigate = useNavigate();
   const [tab, setTab] = useState("github");
   const [githubUrl, setGithubUrl] = useState("");
   const [dragging, setDragging] = useState(false);
@@ -244,7 +246,7 @@ export default function Home({ onNavigate }) {
     setLoading(true);
     setTimeout(() => {
       setLoading(false);
-      if (onNavigate) onNavigate("dashboard");
+      navigate("/dashboard");
     }, 1800);
   };
 
@@ -324,7 +326,7 @@ export default function Home({ onNavigate }) {
             background: C.primary, color: "#fff",
             fontSize: 12, fontWeight: 600, cursor: "pointer",
           }}
-            onClick={() => onNavigate && onNavigate("dashboard")}
+            onClick={() => navigate("/dashboard")}
           >
             Dashboard <ArrowRight size={12} />
           </button>
