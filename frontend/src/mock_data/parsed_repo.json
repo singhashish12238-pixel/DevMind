@@ -1,0 +1,801 @@
+{
+  "meta": {
+    "repo_name": "ecommerce-backend",
+    "repo_url": "https://github.com/demo-org/ecommerce-backend",
+    "parsed_at": "2026-07-31T10:22:45Z",
+    "total_files": 18,
+    "total_lines": 2847,
+    "languages": {
+      "Python": 14,
+      "JSON": 2,
+      "Markdown": 1,
+      "YAML": 1
+    },
+    "primary_language": "Python",
+    "framework": "Flask",
+    "ai_summary": {
+      "purpose": "A RESTful e-commerce backend built with Flask. Handles user authentication, product catalog management, shopping cart operations, and payment processing via Stripe. Follows an MVC-like structure with separated route handlers, service layers, and database models.",
+      "architecture": "Modular Flask application using Blueprints. SQLAlchemy ORM for database operations, JWT for authentication, Stripe SDK for payments. Entry point is app.py which registers all blueprints.",
+      "main_modules": [
+        "auth — User registration, login, JWT token issuance and validation",
+        "payments — Stripe integration, order creation, webhook handling",
+        "products — Product CRUD, search, and category filtering",
+        "cart — Shopping cart session management",
+        "users — User profile and address management",
+        "db — SQLAlchemy models and database initialization"
+      ],
+      "key_observations": [
+        "Hard-coded Stripe secret key detected in payments.py (line 12) — high risk",
+        "Circular import between cart.py and products.py",
+        "auth.py contains no rate limiting on /login endpoint",
+        "Dead code detected: legacy_checkout() in payments.py is never called"
+      ]
+    }
+  },
+  "files": [
+    {
+      "path": "app.py",
+      "language": "Python",
+      "lines": 48,
+      "size_bytes": 1320,
+      "description": "Application entry point. Creates the Flask app, initializes extensions, and registers all blueprints.",
+      "imports": [
+        "flask",
+        "auth",
+        "payments",
+        "products",
+        "cart",
+        "users",
+        "db"
+      ],
+      "functions": [
+        {
+          "name": "create_app",
+          "line_start": 12,
+          "line_end": 38,
+          "params": ["config_name"],
+          "returns": "Flask",
+          "complexity": 3,
+          "description": "Application factory. Reads config, initializes SQLAlchemy and JWT extensions, registers blueprints.",
+          "calls": ["db.init_app", "jwt.init_app", "app.register_blueprint"]
+        }
+      ],
+      "classes": [],
+      "exports": ["create_app", "app"]
+    },
+    {
+      "path": "auth/routes.py",
+      "language": "Python",
+      "lines": 134,
+      "size_bytes": 4210,
+      "description": "Handles all authentication routes: register, login, logout, token refresh, and password reset.",
+      "imports": [
+        "flask",
+        "flask_jwt_extended",
+        "auth.services",
+        "auth.models",
+        "db"
+      ],
+      "functions": [
+        {
+          "name": "register",
+          "line_start": 18,
+          "line_end": 44,
+          "params": [],
+          "returns": "JSON Response",
+          "complexity": 5,
+          "description": "POST /auth/register — Validates incoming JSON payload, checks for duplicate email, hashes password, persists new User record, returns JWT access token.",
+          "calls": ["AuthService.create_user", "generate_access_token"],
+          "route": "POST /auth/register"
+        },
+        {
+          "name": "login",
+          "line_start": 47,
+          "line_end": 80,
+          "params": [],
+          "returns": "JSON Response",
+          "complexity": 6,
+          "description": "POST /auth/login — Accepts email and password, delegates credential verification to AuthService, returns access and refresh JWT tokens on success.",
+          "calls": ["AuthService.verify_credentials", "create_access_token", "create_refresh_token"],
+          "route": "POST /auth/login",
+          "risk_flags": ["no_rate_limiting", "no_lockout_policy"]
+        },
+        {
+          "name": "logout",
+          "line_start": 83,
+          "line_end": 98,
+          "params": [],
+          "returns": "JSON Response",
+          "complexity": 2,
+          "description": "POST /auth/logout — Requires valid JWT. Adds the token JTI to a blocklist stored in Redis.",
+          "calls": ["jwt_required", "get_jwt", "redis_client.sadd"],
+          "route": "POST /auth/logout"
+        },
+        {
+          "name": "refresh_token",
+          "line_start": 101,
+          "line_end": 118,
+          "params": [],
+          "returns": "JSON Response",
+          "complexity": 2,
+          "description": "POST /auth/refresh — Uses refresh token to issue a new access token.",
+          "calls": ["jwt_required", "create_access_token"],
+          "route": "POST /auth/refresh"
+        },
+        {
+          "name": "reset_password",
+          "line_start": 121,
+          "line_end": 134,
+          "params": [],
+          "returns": "JSON Response",
+          "complexity": 4,
+          "description": "POST /auth/reset-password — Validates reset token from email, updates hashed password.",
+          "calls": ["AuthService.reset_password"],
+          "route": "POST /auth/reset-password"
+        }
+      ],
+      "classes": [],
+      "exports": ["auth_bp"]
+    },
+    {
+      "path": "auth/services.py",
+      "language": "Python",
+      "lines": 96,
+      "size_bytes": 3070,
+      "description": "Business logic layer for authentication. Handles user creation, credential verification, and password management.",
+      "imports": [
+        "werkzeug.security",
+        "auth.models",
+        "db"
+      ],
+      "functions": [],
+      "classes": [
+        {
+          "name": "AuthService",
+          "line_start": 8,
+          "line_end": 96,
+          "description": "Static service class encapsulating all authentication business logic.",
+          "methods": [
+            {
+              "name": "create_user",
+              "params": ["email", "password", "full_name"],
+              "returns": "User",
+              "complexity": 4,
+              "description": "Validates email uniqueness, hashes password with bcrypt, saves User model to DB.",
+              "calls": ["generate_password_hash", "db.session.add", "db.session.commit"]
+            },
+            {
+              "name": "verify_credentials",
+              "params": ["email", "password"],
+              "returns": "User | None",
+              "complexity": 3,
+              "description": "Fetches user by email and compares hashed password. Returns User on success, None on failure.",
+              "calls": ["User.query.filter_by", "check_password_hash"]
+            },
+            {
+              "name": "reset_password",
+              "params": ["reset_token", "new_password"],
+              "returns": "bool",
+              "complexity": 5,
+              "description": "Verifies signed reset token, checks expiry, updates password hash.",
+              "calls": ["jwt.decode", "generate_password_hash", "db.session.commit"]
+            }
+          ]
+        }
+      ],
+      "exports": ["AuthService"]
+    },
+    {
+      "path": "auth/models.py",
+      "language": "Python",
+      "lines": 52,
+      "size_bytes": 1640,
+      "description": "SQLAlchemy model for the User entity.",
+      "imports": ["db", "datetime"],
+      "functions": [],
+      "classes": [
+        {
+          "name": "User",
+          "line_start": 5,
+          "line_end": 52,
+          "description": "SQLAlchemy ORM model representing a registered user.",
+          "inherits": ["db.Model"],
+          "fields": [
+            { "name": "id", "type": "Integer", "primary_key": true },
+            { "name": "email", "type": "String(255)", "unique": true, "nullable": false },
+            { "name": "password_hash", "type": "String(255)", "nullable": false },
+            { "name": "full_name", "type": "String(120)" },
+            { "name": "is_active", "type": "Boolean", "default": true },
+            { "name": "created_at", "type": "DateTime", "default": "datetime.utcnow" }
+          ],
+          "methods": [
+            {
+              "name": "to_dict",
+              "params": [],
+              "returns": "dict",
+              "description": "Serializes User model to a JSON-safe dictionary, excluding password_hash."
+            }
+          ]
+        }
+      ],
+      "exports": ["User"]
+    },
+    {
+      "path": "payments/routes.py",
+      "language": "Python",
+      "lines": 118,
+      "size_bytes": 3890,
+      "description": "Stripe payment integration: create payment intent, handle webhooks, and manage order records.",
+      "imports": [
+        "flask",
+        "stripe",
+        "flask_jwt_extended",
+        "payments.services",
+        "payments.models",
+        "cart"
+      ],
+      "functions": [
+        {
+          "name": "create_payment_intent",
+          "line_start": 15,
+          "line_end": 52,
+          "params": [],
+          "returns": "JSON Response",
+          "complexity": 7,
+          "description": "POST /payments/intent — Retrieves the user's cart, calculates total, creates a Stripe PaymentIntent, returns client_secret for frontend.",
+          "calls": ["CartService.get_cart", "stripe.PaymentIntent.create", "PaymentService.create_order"],
+          "route": "POST /payments/intent"
+        },
+        {
+          "name": "stripe_webhook",
+          "line_start": 55,
+          "line_end": 95,
+          "params": [],
+          "returns": "JSON Response",
+          "complexity": 9,
+          "description": "POST /payments/webhook — Receives and validates Stripe webhook events. Updates order status on payment_intent.succeeded or payment_intent.payment_failed.",
+          "calls": ["stripe.Webhook.construct_event", "PaymentService.update_order_status"],
+          "route": "POST /payments/webhook"
+        },
+        {
+          "name": "get_order_history",
+          "line_start": 98,
+          "line_end": 118,
+          "params": [],
+          "returns": "JSON Response",
+          "complexity": 3,
+          "description": "GET /payments/orders — Returns paginated order history for the authenticated user.",
+          "calls": ["Order.query.filter_by"],
+          "route": "GET /payments/orders"
+        },
+        {
+          "name": "legacy_checkout",
+          "line_start": 121,
+          "line_end": 140,
+          "params": ["cart_id", "card_token"],
+          "returns": "JSON Response",
+          "complexity": 6,
+          "description": "DEPRECATED — Old Stripe Charges API checkout flow. Never called. Slated for removal.",
+          "calls": ["stripe.Charge.create"],
+          "risk_flags": ["dead_code", "deprecated_stripe_api"]
+        }
+      ],
+      "classes": [],
+      "exports": ["payments_bp"],
+      "risk_flags": [
+        {
+          "type": "hardcoded_secret",
+          "line": 12,
+          "detail": "stripe.api_key = 'sk_live_XXXXXXXXXXXX' — hard-coded Stripe live secret key",
+          "severity": "critical"
+        }
+      ]
+    },
+    {
+      "path": "payments/services.py",
+      "language": "Python",
+      "lines": 74,
+      "size_bytes": 2340,
+      "description": "Business logic for order management: creating orders from cart data and updating their status.",
+      "imports": ["payments.models", "db", "datetime"],
+      "functions": [],
+      "classes": [
+        {
+          "name": "PaymentService",
+          "line_start": 6,
+          "line_end": 74,
+          "description": "Handles persistence of Order records and status transitions.",
+          "methods": [
+            {
+              "name": "create_order",
+              "params": ["user_id", "cart_items", "stripe_payment_intent_id", "total_amount"],
+              "returns": "Order",
+              "complexity": 4,
+              "description": "Creates an Order and associated OrderItem records from the user's cart contents."
+            },
+            {
+              "name": "update_order_status",
+              "params": ["stripe_payment_intent_id", "status"],
+              "returns": "Order",
+              "complexity": 3,
+              "description": "Finds order by Stripe PaymentIntent ID and transitions its status field."
+            }
+          ]
+        }
+      ],
+      "exports": ["PaymentService"]
+    },
+    {
+      "path": "payments/models.py",
+      "language": "Python",
+      "lines": 68,
+      "size_bytes": 2100,
+      "description": "SQLAlchemy models for Order and OrderItem.",
+      "imports": ["db", "datetime"],
+      "functions": [],
+      "classes": [
+        {
+          "name": "Order",
+          "line_start": 5,
+          "line_end": 42,
+          "description": "Represents a customer order linked to a Stripe PaymentIntent.",
+          "inherits": ["db.Model"],
+          "fields": [
+            { "name": "id", "type": "Integer", "primary_key": true },
+            { "name": "user_id", "type": "Integer", "foreign_key": "user.id" },
+            { "name": "stripe_payment_intent_id", "type": "String(255)", "unique": true },
+            { "name": "total_amount", "type": "Float" },
+            { "name": "status", "type": "String(50)", "default": "pending" },
+            { "name": "created_at", "type": "DateTime" }
+          ]
+        },
+        {
+          "name": "OrderItem",
+          "line_start": 45,
+          "line_end": 68,
+          "description": "Represents a single line item in an Order.",
+          "inherits": ["db.Model"],
+          "fields": [
+            { "name": "id", "type": "Integer", "primary_key": true },
+            { "name": "order_id", "type": "Integer", "foreign_key": "order.id" },
+            { "name": "product_id", "type": "Integer", "foreign_key": "product.id" },
+            { "name": "quantity", "type": "Integer" },
+            { "name": "unit_price", "type": "Float" }
+          ]
+        }
+      ],
+      "exports": ["Order", "OrderItem"]
+    },
+    {
+      "path": "products/routes.py",
+      "language": "Python",
+      "lines": 102,
+      "size_bytes": 3250,
+      "description": "Product catalog endpoints: list, search, filter by category, and retrieve single product.",
+      "imports": ["flask", "flask_jwt_extended", "products.services", "products.models"],
+      "functions": [
+        {
+          "name": "list_products",
+          "line_start": 14,
+          "line_end": 36,
+          "params": [],
+          "returns": "JSON Response",
+          "complexity": 4,
+          "description": "GET /products — Returns paginated product list. Supports ?category, ?min_price, ?max_price query params.",
+          "route": "GET /products"
+        },
+        {
+          "name": "search_products",
+          "line_start": 39,
+          "line_end": 62,
+          "params": [],
+          "returns": "JSON Response",
+          "complexity": 5,
+          "description": "GET /products/search — Full-text search on product name and description using SQLAlchemy ilike.",
+          "route": "GET /products/search",
+          "risk_flags": ["potential_sql_injection_via_ilike"]
+        },
+        {
+          "name": "get_product",
+          "line_start": 65,
+          "line_end": 82,
+          "params": ["product_id"],
+          "returns": "JSON Response",
+          "complexity": 2,
+          "description": "GET /products/<product_id> — Returns a single product or 404.",
+          "route": "GET /products/<int:product_id>"
+        },
+        {
+          "name": "create_product",
+          "line_start": 85,
+          "line_end": 102,
+          "params": [],
+          "returns": "JSON Response",
+          "complexity": 4,
+          "description": "POST /products — Admin-only. Creates a new product record.",
+          "route": "POST /products"
+        }
+      ],
+      "classes": [],
+      "exports": ["products_bp"]
+    },
+    {
+      "path": "products/models.py",
+      "language": "Python",
+      "lines": 46,
+      "size_bytes": 1480,
+      "description": "SQLAlchemy model for Product.",
+      "imports": ["db"],
+      "functions": [],
+      "classes": [
+        {
+          "name": "Product",
+          "line_start": 5,
+          "line_end": 46,
+          "description": "Represents a product in the catalog.",
+          "inherits": ["db.Model"],
+          "fields": [
+            { "name": "id", "type": "Integer", "primary_key": true },
+            { "name": "name", "type": "String(255)", "nullable": false },
+            { "name": "description", "type": "Text" },
+            { "name": "price", "type": "Float", "nullable": false },
+            { "name": "stock", "type": "Integer", "default": 0 },
+            { "name": "category", "type": "String(100)" },
+            { "name": "image_url", "type": "String(500)" },
+            { "name": "is_active", "type": "Boolean", "default": true }
+          ]
+        }
+      ],
+      "exports": ["Product"]
+    },
+    {
+      "path": "cart/routes.py",
+      "language": "Python",
+      "lines": 88,
+      "size_bytes": 2760,
+      "description": "Shopping cart endpoints: view cart, add item, update quantity, remove item, clear cart.",
+      "imports": ["flask", "flask_jwt_extended", "cart.services", "products.models"],
+      "functions": [
+        {
+          "name": "get_cart",
+          "line_start": 12,
+          "line_end": 28,
+          "params": [],
+          "returns": "JSON Response",
+          "complexity": 2,
+          "description": "GET /cart — Returns current user's cart with product details and line totals.",
+          "route": "GET /cart"
+        },
+        {
+          "name": "add_to_cart",
+          "line_start": 31,
+          "line_end": 56,
+          "params": [],
+          "returns": "JSON Response",
+          "complexity": 5,
+          "description": "POST /cart/items — Adds a product to the cart. Checks product existence and stock availability before inserting.",
+          "calls": ["Product.query.get", "CartService.add_item"],
+          "route": "POST /cart/items"
+        },
+        {
+          "name": "update_cart_item",
+          "line_start": 59,
+          "line_end": 74,
+          "params": ["item_id"],
+          "returns": "JSON Response",
+          "complexity": 3,
+          "description": "PUT /cart/items/<item_id> — Updates the quantity of a cart item.",
+          "route": "PUT /cart/items/<int:item_id>"
+        },
+        {
+          "name": "remove_cart_item",
+          "line_start": 77,
+          "line_end": 88,
+          "params": ["item_id"],
+          "returns": "JSON Response",
+          "complexity": 2,
+          "description": "DELETE /cart/items/<item_id> — Removes a single item from the cart.",
+          "route": "DELETE /cart/items/<int:item_id>"
+        }
+      ],
+      "classes": [],
+      "exports": ["cart_bp"]
+    },
+    {
+      "path": "cart/services.py",
+      "language": "Python",
+      "lines": 60,
+      "size_bytes": 1920,
+      "description": "Cart business logic. Manages CartItem records for a user session.",
+      "imports": ["cart.models", "products.models", "db"],
+      "functions": [],
+      "classes": [
+        {
+          "name": "CartService",
+          "line_start": 5,
+          "line_end": 60,
+          "description": "Service layer for cart operations.",
+          "methods": [
+            {
+              "name": "get_cart",
+              "params": ["user_id"],
+              "returns": "list[CartItem]",
+              "complexity": 2,
+              "description": "Returns all active cart items for a user with joined product data."
+            },
+            {
+              "name": "add_item",
+              "params": ["user_id", "product_id", "quantity"],
+              "returns": "CartItem",
+              "complexity": 4,
+              "description": "Adds a new CartItem or increments quantity if item already exists."
+            },
+            {
+              "name": "clear_cart",
+              "params": ["user_id"],
+              "returns": "None",
+              "complexity": 1,
+              "description": "Deletes all CartItem records for a user after successful checkout."
+            }
+          ]
+        }
+      ],
+      "exports": ["CartService"]
+    },
+    {
+      "path": "cart/models.py",
+      "language": "Python",
+      "lines": 34,
+      "size_bytes": 1080,
+      "description": "SQLAlchemy model for CartItem.",
+      "imports": ["db"],
+      "classes": [
+        {
+          "name": "CartItem",
+          "line_start": 5,
+          "line_end": 34,
+          "description": "Represents one item in a user's shopping cart.",
+          "inherits": ["db.Model"],
+          "fields": [
+            { "name": "id", "type": "Integer", "primary_key": true },
+            { "name": "user_id", "type": "Integer", "foreign_key": "user.id" },
+            { "name": "product_id", "type": "Integer", "foreign_key": "product.id" },
+            { "name": "quantity", "type": "Integer", "default": 1 }
+          ]
+        }
+      ],
+      "exports": ["CartItem"]
+    },
+    {
+      "path": "users/routes.py",
+      "language": "Python",
+      "lines": 64,
+      "size_bytes": 1980,
+      "description": "User profile management: view and update profile, manage shipping addresses.",
+      "imports": ["flask", "flask_jwt_extended", "users.services", "auth.models"],
+      "functions": [
+        {
+          "name": "get_profile",
+          "line_start": 12,
+          "line_end": 26,
+          "params": [],
+          "returns": "JSON Response",
+          "complexity": 2,
+          "description": "GET /users/profile — Returns the authenticated user's profile.",
+          "route": "GET /users/profile"
+        },
+        {
+          "name": "update_profile",
+          "line_start": 29,
+          "line_end": 52,
+          "params": [],
+          "returns": "JSON Response",
+          "complexity": 4,
+          "description": "PUT /users/profile — Updates full_name and email. Validates email uniqueness.",
+          "route": "PUT /users/profile"
+        },
+        {
+          "name": "add_address",
+          "line_start": 55,
+          "line_end": 64,
+          "params": [],
+          "returns": "JSON Response",
+          "complexity": 3,
+          "description": "POST /users/addresses — Adds a shipping address for the user.",
+          "route": "POST /users/addresses"
+        }
+      ],
+      "classes": [],
+      "exports": ["users_bp"]
+    },
+    {
+      "path": "db/__init__.py",
+      "language": "Python",
+      "lines": 18,
+      "size_bytes": 420,
+      "description": "Initializes the SQLAlchemy db instance shared across all models.",
+      "imports": ["flask_sqlalchemy"],
+      "functions": [],
+      "classes": [],
+      "exports": ["db"]
+    },
+    {
+      "path": "config.py",
+      "language": "Python",
+      "lines": 38,
+      "size_bytes": 980,
+      "description": "Application configuration classes for development, testing, and production environments.",
+      "imports": ["os"],
+      "functions": [],
+      "classes": [
+        {
+          "name": "Config",
+          "description": "Base config. Reads SECRET_KEY, DATABASE_URL, REDIS_URL, JWT_SECRET_KEY from environment variables.",
+          "fields": [
+            { "name": "SECRET_KEY", "type": "str", "source": "os.environ" },
+            { "name": "SQLALCHEMY_DATABASE_URI", "type": "str", "source": "os.environ" },
+            { "name": "JWT_SECRET_KEY", "type": "str", "source": "os.environ" },
+            { "name": "STRIPE_SECRET_KEY", "type": "str", "source": "os.environ" }
+          ]
+        },
+        { "name": "DevelopmentConfig", "inherits": ["Config"], "description": "Enables debug mode." },
+        { "name": "ProductionConfig", "inherits": ["Config"], "description": "Disables debug, enforces HTTPS." }
+      ],
+      "exports": ["Config", "DevelopmentConfig", "ProductionConfig"]
+    },
+    {
+      "path": "requirements.txt",
+      "language": "Text",
+      "lines": 14,
+      "size_bytes": 280,
+      "description": "Python dependency manifest.",
+      "dependencies": [
+        "flask==3.0.3",
+        "flask-sqlalchemy==3.1.1",
+        "flask-jwt-extended==4.6.0",
+        "stripe==9.4.0",
+        "werkzeug==3.0.3",
+        "redis==5.0.4",
+        "psycopg2-binary==2.9.9",
+        "python-dotenv==1.0.1",
+        "gunicorn==22.0.0"
+      ]
+    },
+    {
+      "path": "README.md",
+      "language": "Markdown",
+      "lines": 62,
+      "size_bytes": 1840,
+      "description": "Project README with setup instructions, environment variable list, and API endpoint overview."
+    },
+    {
+      "path": ".env.example",
+      "language": "YAML",
+      "lines": 10,
+      "size_bytes": 220,
+      "description": "Example environment variable file. Documents required secrets without exposing real values."
+    }
+  ],
+  "dependency_graph": {
+    "nodes": [
+      { "id": "app.py",              "type": "entry_point",  "module": "root" },
+      { "id": "auth/routes.py",      "type": "routes",       "module": "auth" },
+      { "id": "auth/services.py",    "type": "service",      "module": "auth" },
+      { "id": "auth/models.py",      "type": "model",        "module": "auth" },
+      { "id": "payments/routes.py",  "type": "routes",       "module": "payments" },
+      { "id": "payments/services.py","type": "service",      "module": "payments" },
+      { "id": "payments/models.py",  "type": "model",        "module": "payments" },
+      { "id": "products/routes.py",  "type": "routes",       "module": "products" },
+      { "id": "products/models.py",  "type": "model",        "module": "products" },
+      { "id": "cart/routes.py",      "type": "routes",       "module": "cart" },
+      { "id": "cart/services.py",    "type": "service",      "module": "cart" },
+      { "id": "cart/models.py",      "type": "model",        "module": "cart" },
+      { "id": "users/routes.py",     "type": "routes",       "module": "users" },
+      { "id": "db/__init__.py",      "type": "utility",      "module": "db" },
+      { "id": "config.py",           "type": "config",       "module": "root" }
+    ],
+    "edges": [
+      { "from": "app.py",               "to": "auth/routes.py",       "type": "blueprint_register" },
+      { "from": "app.py",               "to": "payments/routes.py",   "type": "blueprint_register" },
+      { "from": "app.py",               "to": "products/routes.py",   "type": "blueprint_register" },
+      { "from": "app.py",               "to": "cart/routes.py",       "type": "blueprint_register" },
+      { "from": "app.py",               "to": "users/routes.py",      "type": "blueprint_register" },
+      { "from": "app.py",               "to": "db/__init__.py",       "type": "import" },
+      { "from": "app.py",               "to": "config.py",            "type": "import" },
+      { "from": "auth/routes.py",       "to": "auth/services.py",     "type": "import" },
+      { "from": "auth/routes.py",       "to": "auth/models.py",       "type": "import" },
+      { "from": "auth/routes.py",       "to": "db/__init__.py",       "type": "import" },
+      { "from": "auth/services.py",     "to": "auth/models.py",       "type": "import" },
+      { "from": "auth/services.py",     "to": "db/__init__.py",       "type": "import" },
+      { "from": "auth/models.py",       "to": "db/__init__.py",       "type": "import" },
+      { "from": "payments/routes.py",   "to": "payments/services.py", "type": "import" },
+      { "from": "payments/routes.py",   "to": "payments/models.py",   "type": "import" },
+      { "from": "payments/routes.py",   "to": "cart/routes.py",       "type": "import", "warning": "cross_module_import" },
+      { "from": "payments/services.py", "to": "payments/models.py",   "type": "import" },
+      { "from": "payments/services.py", "to": "db/__init__.py",       "type": "import" },
+      { "from": "payments/models.py",   "to": "db/__init__.py",       "type": "import" },
+      { "from": "products/routes.py",   "to": "products/models.py",   "type": "import" },
+      { "from": "products/models.py",   "to": "db/__init__.py",       "type": "import" },
+      { "from": "cart/routes.py",       "to": "cart/services.py",     "type": "import" },
+      { "from": "cart/routes.py",       "to": "products/models.py",   "type": "import" },
+      { "from": "cart/services.py",     "to": "cart/models.py",       "type": "import" },
+      { "from": "cart/services.py",     "to": "products/models.py",   "type": "import" },
+      { "from": "cart/services.py",     "to": "db/__init__.py",       "type": "import" },
+      { "from": "cart/models.py",       "to": "db/__init__.py",       "type": "import" },
+      { "from": "users/routes.py",      "to": "auth/models.py",       "type": "import" }
+    ],
+    "circular_dependencies": [
+      {
+        "cycle": ["cart/routes.py", "payments/routes.py", "cart/services.py"],
+        "severity": "warning",
+        "detail": "payments/routes.py imports cart directly instead of using CartService — creates a cross-module coupling risk"
+      }
+    ]
+  },
+  "code_quality": {
+    "overall_score": 61,
+    "grade": "C+",
+    "metrics": {
+      "avg_cyclomatic_complexity": 3.8,
+      "max_cyclomatic_complexity": { "value": 9, "location": "payments/routes.py::stripe_webhook" },
+      "total_functions": 32,
+      "total_classes": 11,
+      "dead_code_instances": 1,
+      "unused_imports": 2,
+      "long_functions": 1
+    },
+    "issues": [
+      {
+        "type": "hardcoded_secret",
+        "severity": "critical",
+        "file": "payments/routes.py",
+        "line": 12,
+        "message": "Stripe live API key is hard-coded. Move to environment variable via config.py."
+      },
+      {
+        "type": "dead_code",
+        "severity": "low",
+        "file": "payments/routes.py",
+        "function": "legacy_checkout",
+        "line": 121,
+        "message": "Function is never called. Uses deprecated Stripe Charges API. Should be removed."
+      },
+      {
+        "type": "missing_rate_limit",
+        "severity": "high",
+        "file": "auth/routes.py",
+        "function": "login",
+        "line": 47,
+        "message": "POST /auth/login has no rate limiting. Vulnerable to brute-force attacks."
+      },
+      {
+        "type": "circular_import",
+        "severity": "medium",
+        "files": ["payments/routes.py", "cart/routes.py"],
+        "message": "payments/routes.py imports cart module directly. Use CartService instead."
+      },
+      {
+        "type": "high_complexity",
+        "severity": "medium",
+        "file": "payments/routes.py",
+        "function": "stripe_webhook",
+        "complexity": 9,
+        "message": "stripe_webhook has cyclomatic complexity of 9. Consider splitting into smaller handlers."
+      }
+    ]
+  },
+  "qa_pairs": [
+    {
+      "question": "Explain auth.py",
+      "answer": "auth/routes.py is the authentication blueprint. It exposes five endpoints: POST /auth/register creates a new user account; POST /auth/login verifies credentials and returns JWT access + refresh tokens; POST /auth/logout blocklists the current token in Redis; POST /auth/refresh issues a new access token from a valid refresh token; and POST /auth/reset-password handles password resets via signed email tokens. All business logic is delegated to AuthService in auth/services.py. Note: the /login endpoint currently has no rate limiting, making it vulnerable to brute-force attacks."
+    },
+    {
+      "question": "How does login work?",
+      "answer": "Login flow: 1) Client sends POST /auth/login with JSON body {email, password}. 2) auth/routes.py::login() validates the payload and calls AuthService.verify_credentials(email, password). 3) AuthService fetches the User by email and runs check_password_hash() against the stored bcrypt hash. 4) On success, Flask-JWT-Extended creates an access token (short-lived) and a refresh token (long-lived). 5) Both tokens are returned to the client as JSON. The client stores them and sends the access token as a Bearer header on subsequent requests. Risk: no rate limiting or account lockout is currently implemented."
+    },
+    {
+      "question": "Which file handles payments?",
+      "answer": "Payments are handled primarily by payments/routes.py. It integrates with Stripe for payment intent creation (POST /payments/intent) and webhook event processing (POST /payments/webhook). payments/services.py handles the database side — creating Order and OrderItem records after successful payment. payments/models.py defines the Order and OrderItem SQLAlchemy models. Critical issue: a live Stripe API key is hard-coded on line 12 of payments/routes.py instead of being loaded from an environment variable."
+    }
+  ]
+}
